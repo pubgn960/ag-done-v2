@@ -855,16 +855,36 @@ async def get_exact_duplicate_pending_order(email: str, text_content: str) -> Op
     return None
 
 
-async def get_order_by_loader_msg_id(loader_msg_id: int) -> Optional[Order]:
-    """Retrieves an Order matching loader_message_id with images eagerly loaded."""
+async def get_order_by_loader_msg_id(loader_msg_id: int, loader_group_id: Optional[int] = None) -> Optional[Order]:
+    """
+    Retrieves an Order matching loader_message_id (and loader_group_id when provided)
+    with images eagerly loaded. Orders by id DESC and uses .scalars().first() to prevent
+    MultipleResultsFound when Telegram message IDs collide across different loader groups.
+    """
     async with AsyncSessionLocal() as session:
+        if loader_group_id is not None:
+            stmt_grp = (
+                select(Order)
+                .options(joinedload(Order.images))
+                .where(
+                    Order.loader_message_id == loader_msg_id,
+                    Order.loader_group_id == loader_group_id,
+                )
+                .order_by(Order.id.desc())
+            )
+            res_grp = await session.execute(stmt_grp)
+            found = res_grp.unique().scalars().first()
+            if found:
+                return found
+
         stmt = (
             select(Order)
             .options(joinedload(Order.images))
             .where(Order.loader_message_id == loader_msg_id)
+            .order_by(Order.id.desc())
         )
         res = await session.execute(stmt)
-        return res.unique().scalar_one_or_none()
+        return res.unique().scalars().first()
 
 
 async def get_order_by_original_message_id(original_message_id: int, client_chat_id: Optional[int] = None) -> Optional[Order]:
@@ -873,8 +893,9 @@ async def get_order_by_original_message_id(original_message_id: int, client_chat
         stmt = select(Order).options(joinedload(Order.images)).where(Order.original_message_id == original_message_id)
         if client_chat_id is not None:
             stmt = stmt.where(Order.client_chat_id == client_chat_id)
+        stmt = stmt.order_by(Order.id.desc())
         res = await session.execute(stmt)
-        return res.unique().scalar_one_or_none()
+        return res.unique().scalars().first()
 
 
 async def request_order_cancellation(order_id: int, user_id: Optional[int] = None) -> Tuple[Optional[Order], str]:
@@ -1380,12 +1401,16 @@ async def get_delivery_session_by_msg_id(session_msg_id: int) -> Optional[Delive
     Looks up an active Delivery Session by the prompt message ID.
     """
     async with AsyncSessionLocal() as session:
-        stmt = select(DeliverySession).where(
-            (DeliverySession.delivery_session_message_id == session_msg_id) &
-            (DeliverySession.status == "waiting_images")
+        stmt = (
+            select(DeliverySession)
+            .where(
+                (DeliverySession.delivery_session_message_id == session_msg_id) &
+                (DeliverySession.status == "waiting_images")
+            )
+            .order_by(DeliverySession.id.desc())
         )
         res = await session.execute(stmt)
-        ds = res.scalar_one_or_none()
+        ds = res.scalars().first()
         return ds
 
 

@@ -438,7 +438,7 @@ async def source_group_handler(update: Update, context: ContextTypes.DEFAULT_TYP
                     f"<b>Remaining Balance:</b> ${format_wallet_amount(bal_val)}\n\n"
                     f"Order is now being processed."
                 )
-                await message.reply_text(client_pay_msg, parse_mode="HTML", quote=True)
+                await message.reply_text(client_pay_msg, parse_mode="HTML")
             except Exception as e:
                 logger.error(f"[WALLET] Failed to send payment confirmation to customer: {e}")
 
@@ -490,7 +490,7 @@ async def source_group_handler(update: Update, context: ContextTypes.DEFAULT_TYP
                     f"<b>Remaining Needed:</b> ${format_wallet_amount(needed)}\n\n"
                     f"Please top up your wallet in this group to process your order."
                 )
-                await message.reply_text(insufficient_msg, parse_mode="HTML", quote=True)
+                await message.reply_text(insufficient_msg, parse_mode="HTML")
             except Exception as e:
                 logger.error(f"[WALLET] Failed to send insufficient balance notice to customer: {e}")
 
@@ -1534,11 +1534,15 @@ async def price_input_text_handler(update: Update, context: ContextTypes.DEFAULT
     # DB fallback check if session lost after bot restart
     if not target_order_id:
         async with AsyncSessionLocal() as db_sess:
-            stmt = select(Order).where(
-                (Order.price_prompt_msg_id == reply_msg_id) | (Order.price_msg_id == reply_msg_id)
+            stmt = (
+                select(Order)
+                .where(
+                    (Order.price_prompt_msg_id == reply_msg_id) | (Order.price_msg_id == reply_msg_id)
+                )
+                .order_by(Order.id.desc())
             )
             res = await db_sess.execute(stmt)
-            matched_order = res.scalar_one_or_none()
+            matched_order = res.scalars().first()
             if matched_order:
                 target_order_id = matched_order.id
                 session = {
@@ -2675,7 +2679,7 @@ async def delivery_group_handler(update: Update, context: ContextTypes.DEFAULT_T
     if active_delivery_session:
         order = await get_order_by_id(active_delivery_session.order_id)
     else:
-        order = await get_order_by_loader_msg_id(reply_to.message_id)
+        order = await get_order_by_loader_msg_id(reply_to.message_id, loader_group_id=chat.id)
         # Text fallback ONLY for messages sent by THIS bot to prevent cross-bot Order ID collisions
         if not order and reply_to.from_user and reply_to.from_user.id == context.bot.id:
             reply_text = reply_to.text or reply_to.caption or ""
@@ -3968,15 +3972,15 @@ async def handle_client_cancellation_request(update: Update, context: ContextTyp
     order_updated, status_reason = await request_order_cancellation(order.id, user_id=user.id if user else None)
 
     if status_reason == "ALREADY_DELIVERED":
-        await message.reply_text("⚠️ This order has already been delivered and cannot be cancelled.", quote=True)
+        await message.reply_text("⚠️ This order has already been delivered and cannot be cancelled.")
         return True
 
     if status_reason == "ALREADY_CANCELLED":
-        await message.reply_text("❌ This order has already been cancelled.", quote=True)
+        await message.reply_text("❌ This order has already been cancelled.")
         return True
 
     if status_reason == "ALREADY_REQUESTED":
-        await message.reply_text("⏳ Cancellation request already sent to the loader. Please wait.", quote=True)
+        await message.reply_text("⏳ Cancellation request already sent to the loader. Please wait.")
         return True
 
     if status_reason != "SUCCESS" or not order_updated:
@@ -4041,7 +4045,7 @@ async def handle_client_cancellation_request(update: Update, context: ContextTyp
         except Exception as e:
             logger.error(f"[CANCEL_REQ] Failed to send cancellation prompt to Loader Group: {e}")
 
-    await message.reply_text("⏳ Cancellation request sent to loader. Please wait.", quote=True)
+    await message.reply_text("⏳ Cancellation request sent to loader. Please wait.")
     return True
 
 

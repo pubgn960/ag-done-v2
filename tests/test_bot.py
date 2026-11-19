@@ -5219,5 +5219,67 @@ class TestExportPriceFullReplaceMode(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db_cat_a_after_single["4000+4000"], 42.0)
 
 
+class TestLoaderMessageIdCollisionAndProductionFixes(unittest.IsolatedAsyncioTestCase):
+    """
+    Regression tests for production crashes found in Railway logs:
+    1. MultipleResultsFound in get_order_by_loader_msg_id when two orders across different
+       loader groups share the same Telegram loader_message_id (e.g. 37291).
+    2. Customer Ref ID 401 on line 0 without '#' before '*Activision*' not detected as unknown package.
+    """
+
+    async def test_duplicate_loader_msg_id_across_groups_does_not_crash(self):
+        from database import create_order, set_order_loader_message_id, get_order_by_loader_msg_id
+
+        # Old order in Loader Group -1002055608818 with loader_message_id = 37291
+        old_order = await create_order(
+            email="oldloader@gmail.com",
+            original_message_id=91001,
+            client_chat_id=-1001111111111,
+            package="2400",
+        )
+        await set_order_loader_message_id(old_order.id, 37291, loader_group_id=-1002055608818)
+
+        # New order (#3610 / 407#) in Loader Group -1002447708944 with same loader_message_id = 37291
+        new_order = await create_order(
+            email="ronaladobarrios2002@gmail.com",
+            original_message_id=16852,
+            client_chat_id=-1004384376029,
+            package="2000+2000",
+        )
+        await set_order_loader_message_id(new_order.id, 37291, loader_group_id=-1002447708944)
+
+        # Lookup with loader_group_id returns the exact group's order without MultipleResultsFound
+        matched_current = await get_order_by_loader_msg_id(37291, loader_group_id=-1002447708944)
+        self.assertIsNotNone(matched_current)
+        self.assertEqual(matched_current.id, new_order.id)
+        self.assertEqual(matched_current.email, "ronaladobarrios2002@gmail.com")
+
+        matched_old = await get_order_by_loader_msg_id(37291, loader_group_id=-1002055608818)
+        self.assertIsNotNone(matched_old)
+        self.assertEqual(matched_old.id, old_order.id)
+
+        # Lookup without loader_group_id returns the latest order without MultipleResultsFound
+        matched_latest = await get_order_by_loader_msg_id(37291)
+        self.assertIsNotNone(matched_latest)
+        self.assertEqual(matched_latest.id, new_order.id)
+
+    def test_customer_ref_401_on_separate_line_not_treated_as_package(self):
+        from order_parser import parse_order_v2
+
+        msg = (
+            "401\n"
+            "*Activision*\n"
+            "Nick: Angel\n"
+            "Correo: angel.games08123@gmail.com\n"
+            "Contraseña: Pass123!\n"
+            "4000+4000"
+        )
+        parsed = parse_order_v2(msg)
+        self.assertTrue(parsed["order_detected"])
+        self.assertEqual(parsed["customer_ref_id"], "401")
+        self.assertEqual([p["package"] for p in parsed["packages"]], ["4000+4000"])
+        self.assertEqual(parsed["unknown_packages"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

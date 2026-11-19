@@ -247,8 +247,12 @@ def parse_order_v2(
         l_strip = line.strip()
         l_lower = l_strip.lower()
 
-        # Ignore Customer Ref Line like "Order #:54", "991#", "#54"
-        if re.search(r'\border\s*#?\s*[:=\-]?\s*#?\s*\d+\b', l_lower, re.IGNORECASE) or CUSTOMER_REF_REGEX.match(l_strip):
+        # Ignore Customer Ref Line like "Order #:54", "991#", "#54", or standalone Customer Ref ID on line 0
+        if (
+            re.search(r'\border\s*#?\s*[:=\-]?\s*#?\s*\d+\b', l_lower, re.IGNORECASE)
+            or CUSTOMER_REF_REGEX.match(l_strip)
+            or (idx == 0 and customer_ref_id and re.sub(r'[#*_\-\s]', '', l_strip) == customer_ref_id)
+        ):
             ignored_lines.add(idx)
             continue
 
