@@ -187,6 +187,59 @@ def is_valid_price_string(text: str) -> bool:
 # Two-Group Workflow Message Handlers
 # ==========================================
 
+async def client_pending_reply_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Allows a client to request a loader reminder by replying 'pending' to their Category A order."""
+    message = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if not message or not chat or not user or not message.reply_to_message:
+        return
+    if is_bot_user(user, context) or is_ignored_user(user.id):
+        return
+
+    # Only configured Category A client groups may use this shortcut.
+    if (chat.id != BOT_SETTINGS.get("source_group_id") and chat.id not in CLIENT_GROUPS_CACHE) or CLIENT_GROUPS_CACHE.get(chat.id, "A") != "A":
+        return
+
+    order = await get_order_by_original_message_id(
+        message.reply_to_message.message_id,
+        client_chat_id=chat.id,
+    )
+    if not order or order.category != "A" or order.status != "Pending":
+        await message.reply_text("⚠️ Is reply ke saath koi active Category A pending order nahi mila.")
+        return
+    if order.loader_group_id is None or order.loader_message_id is None:
+        await message.reply_text("⚠️ Loader message link missing hai. Reminder nahi bheja ja saka.")
+        return
+
+    reminder_text = (
+        "⏰ <b>Pending Order Reminder</b>\n"
+        f"Order: #{order.id}\n"
+        f"Email: {html.escape(order.email or 'N/A')}"
+    )
+    try:
+        await context.bot.send_message(
+            chat_id=order.loader_group_id,
+            text=reminder_text,
+            parse_mode="HTML",
+            reply_to_message_id=order.loader_message_id,
+        )
+    except TelegramError:
+        logger.exception("[CLIENT_PENDING_REMINDER] Telegram failed for Order #%s", order.id)
+        await message.reply_text("⚠️ Loader ko reminder send nahi ho saka. Please try again later.")
+        return
+    except Exception:
+        logger.exception("[CLIENT_PENDING_REMINDER] Unexpected failure for Order #%s", order.id)
+        await message.reply_text("⚠️ Reminder send nahi ho saka. Please contact admin.")
+        return
+
+    await message.reply_text(
+        "✅ We have reminded the loader. Please wait for an update."
+    )
+
+
 async def source_group_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """
     Monitors messages in Group 1 (Client Group).
@@ -3597,6 +3650,17 @@ async def pending_order_reminder_callback_handler(
         logger.exception("[PENDING_REMINDER] Unexpected failure for Order #%s", order.id)
         await query.answer("Reminder send nahi hua. Error log check karein.", show_alert=True)
         return
+
+    # Update the admin card after successful delivery so the button cannot be pressed again.
+    try:
+        updated_text = (query.message.text or "").rstrip() + "\n\n✅ <b>We reminded the loader.</b>"
+        await query.edit_message_text(
+            text=updated_text,
+            parse_mode="HTML",
+            reply_markup=None,
+        )
+    except TelegramError:
+        logger.exception("[PENDING_REMINDER] Reminder sent but admin card could not be updated for Order #%s", order.id)
 
     await query.answer(f"✅ Order #{order.id} reminder loader group mein bhej diya gaya.")
 

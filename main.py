@@ -68,6 +68,7 @@ from handlers import (
     stats_command,
     pending_command,
     pending_order_reminder_callback_handler,
+    client_pending_reply_handler,
     delivered_command,
     export_command,
     backup_command,
@@ -343,6 +344,15 @@ def build_application() -> Application:
             loader_text_wizard_handler
         ),
         group=0
+    )
+
+    # Client-side pending reminder shortcut must run before normal order detection.
+    application.add_handler(
+        MessageHandler(
+            filters.REPLY & filters.Regex(r"(?i)^\s*pending\s*$") & (~filters.COMMAND),
+            client_pending_reply_handler
+        ),
+        group=1
     )
 
     # Register Client Group Handler (Group 1 - Customer Orders)
