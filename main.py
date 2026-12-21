@@ -67,6 +67,7 @@ from handlers import (
     delete_command,
     stats_command,
     pending_command,
+    pending_order_reminder_callback_handler,
     delivered_command,
     export_command,
     backup_command,
@@ -270,6 +271,7 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("start", start_command))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("pending", pending_command))
+    application.add_handler(CallbackQueryHandler(pending_order_reminder_callback_handler, pattern="^pending_reminder:\\d+$"))
     application.add_handler(CommandHandler("delivered", delivered_command))
     application.add_handler(CommandHandler("find", find_command))
     application.add_handler(CommandHandler("order", order_info_command))

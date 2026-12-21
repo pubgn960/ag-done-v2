@@ -1087,6 +1087,35 @@ async def cancel_order(order_id: int) -> Tuple[Optional[Order], bool]:
         return order, True
 
 
+async def get_pending_orders_for_client_group(client_chat_id: int) -> List[Order]:
+    """Retrieves only Category A Pending orders belonging to one client group."""
+    async with AsyncSessionLocal() as session:
+        stmt = (
+            select(Order)
+            .where(
+                Order.client_chat_id == client_chat_id,
+                Order.category == "A",
+                Order.status == "Pending",
+            )
+            .order_by(Order.created_at.asc(), Order.id.asc())
+        )
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
+
+async def get_pending_order_for_group_reminder(order_id: int, client_chat_id: int) -> Optional[Order]:
+    """Fetches an eligible Category A Pending order scoped to its originating client group."""
+    async with AsyncSessionLocal() as session:
+        stmt = select(Order).where(
+            Order.id == order_id,
+            Order.client_chat_id == client_chat_id,
+            Order.category == "A",
+            Order.status == "Pending",
+        )
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none()
+
+
 async def get_pending_orders() -> List[Order]:
     """Retrieves all orders in Pending, Pending Approval, or Pending Payment status."""
     async with AsyncSessionLocal() as session:
