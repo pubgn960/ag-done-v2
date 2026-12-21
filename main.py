@@ -349,7 +349,7 @@ def build_application() -> Application:
     # Client-side pending reminder shortcut must run before normal order detection.
     application.add_handler(
         MessageHandler(
-            filters.REPLY & filters.Regex(r"(?i)^\\s*pending\\s*$") & (~filters.COMMAND),
+            filters.REPLY & filters.Regex(r"(?i)^\s*pending\s*$") & (~filters.COMMAND),
             client_pending_reply_handler
         ),
         group=1
