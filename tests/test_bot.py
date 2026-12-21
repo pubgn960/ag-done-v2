@@ -2131,24 +2131,27 @@ class TestSimpleRunningTotalSystem(unittest.IsolatedAsyncioTestCase):
     async def test_bug1_delivery_after_pay_starts_from_zero(self):
         from database import record_delivery_ledger_entry, execute_pay_reset, get_running_total_current
 
-        await record_delivery_ledger_entry(order_id=501, package="10800", now_value=225.0, dedup_hash="b1_1")
-        await record_delivery_ledger_entry(order_id=502, package="5040", now_value=33.0, dedup_hash="b1_2")
-        await record_delivery_ledger_entry(order_id=503, package="10800", now_value=64.0, dedup_hash="b1_3")
+        # Use a dedicated client group so unrelated persisted test orders cannot
+        # redirect delivery entries into another group's running-total ledger.
+        test_chat_id = -1009000000501
+        await record_delivery_ledger_entry(order_id=501, package="10800", now_value=225.0, dedup_hash="b1_1", chat_id=test_chat_id)
+        await record_delivery_ledger_entry(order_id=502, package="5040", now_value=33.0, dedup_hash="b1_2", chat_id=test_chat_id)
+        await record_delivery_ledger_entry(order_id=503, package="10800", now_value=64.0, dedup_hash="b1_3", chat_id=test_chat_id)
 
-        self.assertEqual(await get_running_total_current(), 322.0)
+        self.assertEqual(await get_running_total_current(chat_id=test_chat_id), 322.0)
 
-        entry, before, paid, current = await execute_pay_reset(admin_id=1573531032)
+        entry, before, paid, current = await execute_pay_reset(admin_id=1573531032, chat_id=test_chat_id)
         self.assertEqual(before, 322.0)
         self.assertEqual(paid, 322.0)
         self.assertEqual(current, 0.0)
-        self.assertEqual(await get_running_total_current(), 0.0)
+        self.assertEqual(await get_running_total_current(chat_id=test_chat_id), 0.0)
 
-        e_next, ok = await record_delivery_ledger_entry(order_id=504, package="420", now_value=5.5, dedup_hash="b1_4")
+        e_next, ok = await record_delivery_ledger_entry(order_id=504, package="420", now_value=5.5, dedup_hash="b1_4", chat_id=test_chat_id)
         self.assertTrue(ok)
         self.assertEqual(e_next.before_total, 0.0)
         self.assertEqual(e_next.now_value, 5.5)
         self.assertEqual(e_next.running_total, 5.5)
-        self.assertEqual(await get_running_total_current(), 5.5)
+        self.assertEqual(await get_running_total_current(chat_id=test_chat_id), 5.5)
 
     async def test_bug2_decimal_negative_manual_adjustment_preserves_sign(self):
         from database import record_delivery_ledger_entry, execute_manual_adjustment, get_running_total_current
@@ -2448,6 +2451,7 @@ class TestSuperAdminLogicPermissionsAndOrderBypass(unittest.IsolatedAsyncioTestC
 
         update = MagicMock()
         update.effective_user.id = customer_id
+        update.effective_user.is_bot = False
         update.effective_chat.id = -100123456
         update.effective_message.text = order_text
         update.effective_message.caption = None
@@ -4893,8 +4897,11 @@ class TestBotPauseResumeCommands(unittest.IsolatedAsyncioTestCase):
     """Tests /turnoff, /turnon, and /status commands."""
 
     async def test_turnoff_turnon_state(self):
-        from database import BOT_SETTINGS, reload_auth_users_cache, reload_bot_settings_cache
+        from database import BOT_SETTINGS, init_db, reload_auth_users_cache, reload_bot_settings_cache
         from handlers import turnoff_command, turnon_command, status_command
+
+        # Handlers read the Settings row directly; initialize independently.
+        await init_db()
 
         class DummyUser:
             id = 1573531032  # Super Admin ID
