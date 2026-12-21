@@ -200,7 +200,7 @@ async def client_pending_reply_handler(
         return
 
     # Only configured Category A client groups may use this shortcut.
-    if chat.id not in CLIENT_GROUPS_CACHE or CLIENT_GROUPS_CACHE.get(chat.id) != "A":
+    if (chat.id != BOT_SETTINGS.get("source_group_id") and chat.id not in CLIENT_GROUPS_CACHE) or CLIENT_GROUPS_CACHE.get(chat.id, "A") != "A":
         return
 
     order = await get_order_by_original_message_id(
