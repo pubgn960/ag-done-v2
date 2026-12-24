@@ -68,6 +68,8 @@ from handlers import (
     stats_command,
     pending_command,
     pending_order_reminder_callback_handler,
+    mypending_command,
+    client_pending_reminder_callback_handler,
     client_pending_reply_handler,
     delivered_command,
     export_command,
@@ -179,6 +181,7 @@ async def post_init(application: Application) -> None:
         BotCommand("turnoff", "Turn Off / Pause Bot Order Pickup"),
         BotCommand("turnon", "Turn On / Resume Bot Order Pickup"),
         BotCommand("pending", "Pending Orders"),
+        BotCommand("mypending", "Your Group Pending Orders"),
         BotCommand("find", "Find Order"),
         BotCommand("stats", "Statistics"),
         BotCommand("exportprices", "Export Price List"),
@@ -273,6 +276,8 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("pending", pending_command))
     application.add_handler(CallbackQueryHandler(pending_order_reminder_callback_handler, pattern="^pending_reminder:\\d+$"))
+    application.add_handler(CommandHandler("mypending", mypending_command))
+    application.add_handler(CallbackQueryHandler(client_pending_reminder_callback_handler, pattern="^client_pending_reminder:\\d+$"))
     application.add_handler(CommandHandler("delivered", delivered_command))
     application.add_handler(CommandHandler("find", find_command))
     application.add_handler(CommandHandler("order", order_info_command))
