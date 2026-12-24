@@ -19,7 +19,7 @@ import sys
 import html
 import shutil
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, ForceReply, WebAppInfo
 from telegram.ext import ContextTypes
@@ -176,6 +176,9 @@ PRICE_INPUT_SESSION: Dict[int, Dict[str, Any]] = {}
 
 # Temporary memory state for Super Admin /updateprices bulk update (user_id -> bool)
 BULK_PRICE_UPDATE_SESSIONS: Dict[int, bool] = {}
+
+# Per-order client reminder cooldown (30 minutes; in-memory for the running process).
+CLIENT_PENDING_REMINDER_COOLDOWNS: Dict[int, datetime] = {}
 
 
 def is_valid_price_string(text: str) -> bool:
@@ -3663,6 +3666,169 @@ async def pending_order_reminder_callback_handler(
         logger.exception("[PENDING_REMINDER] Reminder sent but admin card could not be updated for Order #%s", order.id)
 
     await query.answer(f"✅ Order #{order.id} reminder loader group mein bhej diya gaya.")
+
+
+async def mypending_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Lists Category A pending orders for the current configured client group."""
+    message = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+    if not message or not chat or not user:
+        return
+    if chat.type not in ("group", "supergroup"):
+        await message.reply_text("ℹ️ /mypending sirf configured Client Group mein use karein.")
+        return
+    if is_bot_user(user, context) or is_ignored_user(user.id):
+        return
+
+    is_configured_client = (
+        chat.id == BOT_SETTINGS.get("source_group_id")
+        or chat.id in CLIENT_GROUPS_CACHE
+    )
+    if not is_configured_client or CLIENT_GROUPS_CACHE.get(chat.id, "A") != "A":
+        await message.reply_text("⛔ Ye command sirf configured Category A Client Groups ke liye hai.")
+        return
+
+    pending = await get_pending_orders_for_client_group(chat.id)
+    if not pending:
+        await message.reply_text("✅ Is Client Group mein koi Category A pending order nahi hai.")
+        return
+
+    await message.reply_text(
+        f"⏳ <b>Your Pending Orders — This Group ({len(pending)})</b>",
+        parse_mode="HTML",
+    )
+
+    for order in pending:
+        created_str = (
+            order.created_at.strftime("%Y-%m-%d %H:%M UTC")
+            if order.created_at else "N/A"
+        )
+        pkg_escaped = html.escape(order.package or "Standard Package")
+        details = (
+            f"⏳ <b>Pending Order</b> <code>#{order.id}</code>\n"
+            f"<b>Package:</b> <i>{pkg_escaped}</i>\n"
+            f"<b>Created:</b> <code>{created_str}</code>"
+        )
+        keyboard = None
+        if order.loader_group_id is not None and order.loader_message_id is not None:
+            keyboard = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "🔔 Remind Loader",
+                    callback_data=f"client_pending_reminder:{order.id}",
+                )
+            ]])
+        else:
+            details += "\n\n⚠️ <i>Loader message link missing — reminder unavailable.</i>"
+
+        await message.reply_text(details, parse_mode="HTML", reply_markup=keyboard)
+
+
+async def client_pending_reminder_callback_handler(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Allows clients to remind the loader for a pending order in their own Category A group."""
+    query = update.callback_query
+    if not query or not query.message or not query.message.chat:
+        return
+
+    chat = query.message.chat
+    user = query.from_user
+    is_configured_client = (
+        chat.id == BOT_SETTINGS.get("source_group_id")
+        or chat.id in CLIENT_GROUPS_CACHE
+    )
+    if (
+        chat.type not in ("group", "supergroup")
+        or not is_configured_client
+        or CLIENT_GROUPS_CACHE.get(chat.id, "A") != "A"
+        or is_bot_user(user, context)
+        or is_ignored_user(user.id)
+    ):
+        await query.answer("⛔ Ye reminder is Client Group ke liye authorized nahi hai.", show_alert=True)
+        return
+
+    try:
+        order_id = int((query.data or "").split(":", 1)[1])
+    except (IndexError, ValueError):
+        await query.answer("Invalid reminder request.", show_alert=True)
+        return
+
+    order = await get_pending_order_for_group_reminder(order_id, chat.id)
+    if not order:
+        await query.answer(
+            "Order ab Pending nahi hai ya is Client Group ka nahi hai.",
+            show_alert=True,
+        )
+        return
+    if order.loader_group_id is None or order.loader_message_id is None:
+        await query.answer("Loader message link missing. Reminder nahi bheja ja sakta.", show_alert=True)
+        return
+
+    now = datetime.now(timezone.utc)
+    last_sent = CLIENT_PENDING_REMINDER_COOLDOWNS.get(order.id)
+    if last_sent:
+        elapsed = now - last_sent
+        cooldown = timedelta(minutes=30)
+        if elapsed < cooldown:
+            remaining_seconds = int((cooldown - elapsed).total_seconds())
+            remaining_minutes = max(1, (remaining_seconds + 59) // 60)
+            await query.answer(
+                f"⏳ Is order ka reminder already bheja gaya hai. {remaining_minutes} minute baad dobara try karein.",
+                show_alert=True,
+            )
+            return
+
+    reminder_text = (
+        "⏰ <b>Client Requested Pending Reminder</b>\n"
+        f"Order: #{order.id}\n"
+        f"Package: {html.escape(order.package or 'N/A')}"
+    )
+    try:
+        await context.bot.send_message(
+            chat_id=order.loader_group_id,
+            text=reminder_text,
+            parse_mode="HTML",
+            reply_to_message_id=order.loader_message_id,
+        )
+    except TelegramError:
+        logger.exception(
+            "[CLIENT_PENDING_REMINDER_BUTTON] Telegram failed for Order #%s",
+            order.id,
+        )
+        await query.answer("⚠️ Loader ko reminder send nahi ho saka. Please try again later.", show_alert=True)
+        return
+    except Exception:
+        logger.exception(
+            "[CLIENT_PENDING_REMINDER_BUTTON] Unexpected failure for Order #%s",
+            order.id,
+        )
+        await query.answer("⚠️ Reminder send nahi ho saka. Please contact admin.", show_alert=True)
+        return
+
+    CLIENT_PENDING_REMINDER_COOLDOWNS[order.id] = now
+    await query.answer(f"✅ Order #{order.id}: Loader ko reminder bhej diya gaya.")
+    try:
+        current_text = query.message.text or ""
+        if "Last reminder:" not in current_text:
+            current_text += "\n\n✅ <b>Last reminder:</b> Just sent (30-minute cooldown)"
+        else:
+            current_text = re.sub(
+                r"\n\n✅ <b>Last reminder:</b>.*$",
+                "\n\n✅ <b>Last reminder:</b> Just sent (30-minute cooldown)",
+                current_text,
+                flags=re.DOTALL,
+            )
+        await query.edit_message_text(
+            text=current_text,
+            parse_mode="HTML",
+            reply_markup=query.message.reply_markup,
+        )
+    except TelegramError:
+        logger.exception(
+            "[CLIENT_PENDING_REMINDER_BUTTON] Reminder sent but client card could not be updated for Order #%s",
+            order.id,
+        )
 
 
 async def delivered_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
