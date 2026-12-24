@@ -3715,9 +3715,11 @@ async def mypending_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
             order.created_at.strftime("%Y-%m-%d %H:%M UTC")
             if order.created_at else "N/A"
         )
+        email_escaped = html.escape(order.email or "N/A")
         pkg_escaped = html.escape(order.package or "Standard Package")
         details = (
             f"⏳ <b>Pending Order</b> <code>#{order.id}</code>\n"
+            f"<b>Email:</b> <code>{email_escaped}</code>\n"
             f"<b>Package:</b> <i>{pkg_escaped}</i>\n"
             f"<b>Created:</b> <code>{created_str}</code>"
         )
