@@ -217,6 +217,16 @@ async def client_pending_reply_handler(
         await message.reply_text("⚠️ Loader message link missing hai. Reminder nahi bheja ja saka.")
         return
 
+    now = datetime.now(timezone.utc)
+    last_sent = CLIENT_PENDING_REMINDER_COOLDOWNS.get(order.id)
+    if last_sent and now - last_sent < timedelta(minutes=30):
+        remaining_seconds = int((timedelta(minutes=30) - (now - last_sent)).total_seconds())
+        remaining_minutes = max(1, (remaining_seconds + 59) // 60)
+        await message.reply_text(
+            f"⏳ Is order ka reminder already bheja gaya hai. {remaining_minutes} minute baad dobara try karein."
+        )
+        return
+
     reminder_text = (
         "⏰ <b>Pending Order Reminder</b>\n"
         f"Order: #{order.id}\n"
@@ -238,6 +248,7 @@ async def client_pending_reply_handler(
         await message.reply_text("⚠️ Reminder send nahi ho saka. Please contact admin.")
         return
 
+    CLIENT_PENDING_REMINDER_COOLDOWNS[order.id] = now
     await message.reply_text(
         "✅ We have reminded the loader. Please wait for an update."
     )
