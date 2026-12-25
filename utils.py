@@ -540,21 +540,18 @@ def reload_package_prices_cache(new_prices: Dict[str, float], category: str = "A
 
 def parse_bulk_prices_input(text: str) -> Tuple[Optional[Dict[str, float]], Optional[str]]:
     """
-    Parses and validates a bulk price update text block.
-    Performs full-replace parsing (accepting normal, bulk, and Double CP packages).
-    Supports formats:
+    Parses standard and custom bulk price lists.
+
+    Accepts:
+      420 CP -> $6
+      880 CP → $9
+      21600 cp - 159.5$
+      24000 CP — $178
+      43200 ➜ 317
       10800 64
-      108.000 563
-      96,000 503
-      10800 = 64
-      10800 : 64
-      10800 -> 64
-      10800 => 64
-      5k -> 34
-      5000 -> 34
       400+400 = $4.75
-      400+400 (800) = $4.75
-    Strips noise tokens (CP, cp, $, ⚡, 🎉, etc.).
+
+    Known section headings (e.g. "Custom bulk packages") are ignored.
     Returns (price_map, None) on success, or (None, error_msg) on failure.
     """
     from order_parser import normalize_package_alias
@@ -568,31 +565,53 @@ def parse_bulk_prices_input(text: str) -> Tuple[Optional[Dict[str, float]], Opti
 
     parsed_map: Dict[str, float] = {}
     seen_packages: Set[str] = set()
+    heading_pattern = re.compile(
+        r"^(?:custom\s+)?(?:bulk\s+)?(?:packages?|prices?|price\s+list|cp\s+prices?)\s*:?[\s📦💰🎮]*$",
+        re.IGNORECASE,
+    )
 
     for line in lines:
-        clean_line = re.sub(r'[$⚡🎉]|\bcp\b', '', line, flags=re.IGNORECASE).strip()
+        # Ignore descriptive section headings, but continue validating every price row.
+        heading_candidate = re.sub(r"^[#*_\-\s]+|[#*_\-\s]+$", "", line).strip()
+        if heading_pattern.match(heading_candidate):
+            continue
+
+        clean_line = re.sub(r"[$⚡🎉]|\bcp\b", "", line, flags=re.IGNORECASE).strip()
+        clean_line = re.sub(r"^[•*\-\s]+", "", clean_line).strip()
         if not clean_line:
             continue
 
-        clean_line = re.sub(r'([\d.,]+)\s*\+\s*([\d.,]+)(?:\s*\(\s*[\d.,]+\s*\))?', r'\1+\2', clean_line)
-        parts = re.split(r'\s*(?:->|=>|=|\:|\s)\s*', clean_line)
-        parts = [p for p in parts if p]
+        # Keep Double-CP package notation intact, including optional displayed totals.
+        clean_line = re.sub(
+            r"([\d.,]+)\s*\+\s*([\d.,]+)(?:\s*\(\s*[\d.,]+\s*\))?",
+            r"\1+\2",
+            clean_line,
+        )
 
-        if len(parts) != 2:
-            return None, f"❌ Invalid Price\n\n{line}"
+        # Arrow/equality/dash separators, including the Unicode arrows used in price lists.
+        separator_match = re.search(r"\s*(?:->|=>|→|➜|➝|=|:|[-–—])\s*", clean_line)
+        if separator_match:
+            raw_pkg = clean_line[:separator_match.start()].strip()
+            raw_price = clean_line[separator_match.end():].strip()
+        else:
+            # Legacy whitespace-separated format: "10800 64".
+            parts = clean_line.split()
+            if len(parts) != 2:
+                return None, f"❌ Invalid Price\n\n{line}"
+            raw_pkg, raw_price = parts
 
-        raw_pkg, raw_price = parts[0].strip(), parts[1].strip()
-
-        # Remove thousands separators (. or ,) from package number e.g. 108.000 -> 108000, 96,000 -> 96000
-        pkg_clean = raw_pkg.replace('.', '').replace(',', '')
+        # Remove thousands separators from package number, e.g. 24,000 -> 24000.
+        pkg_clean = raw_pkg.replace(".", "").replace(",", "").replace(" ", "")
         canonical_pkg = normalize_package_alias(pkg_clean)
 
-        if not (canonical_pkg.isdigit() or re.match(r'^\d+\+\d+$', canonical_pkg)):
+        if not (canonical_pkg.isdigit() or re.match(r"^\d+\+\d+$", canonical_pkg)):
             return None, f"❌ Unknown Package\n\n{raw_pkg}"
 
         if canonical_pkg in seen_packages:
             return None, f"❌ Duplicate Package\n\n{canonical_pkg}"
 
+        # Allow currency symbols around price, but require one positive numeric value.
+        raw_price = re.sub(r"[^\d.]", "", raw_price)
         try:
             price_val = float(raw_price)
             if price_val <= 0:
