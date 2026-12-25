@@ -1632,6 +1632,38 @@ class TestBulkPriceUpdateSystem(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(price_map["5040"], 34.0)
         self.assertEqual(price_map["2400"], 17.0)
 
+    async def test_custom_bulk_price_list_with_unicode_arrows_and_headings(self):
+        from utils import parse_bulk_prices_input
+
+        sample_input = """
+        420 CP → $6
+        880 CP → $9
+        2,400 CP → $19.5
+        5,000 CP → $40
+        10,800 CP → $82
+
+        Custom bulk packages
+
+        21600 cp - 159.5$
+        24000 cp - 178$
+        43200 cp - 317$
+        """
+        price_map, err = parse_bulk_prices_input(sample_input)
+        self.assertIsNone(err)
+        self.assertEqual(
+            price_map,
+            {
+                "420": 6.0,
+                "880": 9.0,
+                "2400": 19.5,
+                "5040": 40.0,
+                "10800": 82.0,
+                "21600": 159.5,
+                "24000": 178.0,
+                "43200": 317.0,
+            },
+        )
+
     async def test_validation_errors_and_rollback(self):
         from utils import parse_bulk_prices_input
         from database import get_all_package_prices_from_db
